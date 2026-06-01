@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Get-ChildItem -Force | Select-Object Name, Mode; Write-Output \"---\"; \\(Get-Command python\\).Source; \\(Get-Command node\\).Source 2>$null)"
+    ]
+  }
+}

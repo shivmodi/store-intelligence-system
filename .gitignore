@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+
+# Env / secrets
+.env
+
+# Data / models
+data/*.mp4
+*.pt
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+# Large datasets
+data/*.mp4
+data/*.avi

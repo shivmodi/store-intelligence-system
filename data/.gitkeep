@@ -1,0 +1,3 @@
+# Place sample footage here as sample_store.mp4, or generate one with:
+#   python scripts/simulate_feed.py --out data/sample_store.mp4
+# Default demo mode (VIDEO_SOURCE=synthetic) needs no file at all.
