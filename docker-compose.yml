@@ -1,23 +1,18 @@
-# One command to run the whole system:  docker compose up --build
+# One command brings up the whole system:  docker compose up --build
 #
-# Services:
-#   redis      - event stream + live state cache
-#   postgres   - durable analytics / events / alerts store
-#   ai-service - video -> detect -> track -> events (synthetic mode by default)
-#   backend    - FastAPI: REST + WebSocket, Redis consumer -> Postgres
-#   dashboard  - React (served by nginx)
+#   postgres   - durable event + analytics store
+#   api        - FastAPI Intelligence API (ingest + analytics + health)
+#   pipeline   - detection pipeline; generates events and POSTs them to the API
+#                (synthetic mode by default — needs no clips, no GPU)
+#   dashboard  - React live dashboard (Part E)
+#
+# Data files (store_layout.json, pos_transactions.csv) are mounted read-only
+# into the api + pipeline containers at /data.
+#
+# Reset the postgres volume (if schema changes):  docker volume rm <project>_pgdata
+# where <project> is the directory name. Then `docker compose up --build` again.
 
 services:
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
   postgres:
     image: postgres:15-alpine
     environment:
@@ -32,42 +27,68 @@ services:
       test: ["CMD-SHELL", "pg_isready -U admin -d store_intel"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
-  ai-service:
-    build:
-      context: ./ai-service
-      # To run real YOLO detection on footage/webcam, set:
-      #   args: { REQS: requirements.txt }
-      args:
-        REQS: requirements-min.txt
-    environment:
-      VIDEO_SOURCE: ${VIDEO_SOURCE:-synthetic}
-      REDIS_URL: redis://redis:6379
-      PROCESS_EVERY_N: "2"
-      ZONE_OVERLOAD_THRESHOLD: "5"
-      LOITERING_SECONDS: "30"
-    volumes:
-      - ./data:/data
-    depends_on:
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  backend:
-    build: ./backend
+  api:
+    build: ./app
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg2://admin:password@postgres:5432/store_intel
-      REDIS_URL: redis://redis:6379
+      DATA_DIR: /data
+      STORE_LAYOUT_PATH: /data/store_layout.json
+      POS_PATH: /data/pos_transactions.csv
       CORS_ORIGINS: "*"
+    volumes:
+      - ./data:/data:ro
     depends_on:
-      redis:
-        condition: service_healthy
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
+
+  pipeline:
+    build: ./pipeline
+    environment:
+      API_URL: http://api:8000
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    # Generate a POS-aligned day of events and ingest them, then exit.
+    command: >
+      python run.py --mode synthetic --store-id ST1008
+      --pos /data/pos_transactions.csv --layout /data/store_layout.json
+      --out /data/sample_events.jsonl --api-url http://api:8000
+
+  # Optional: run detection on real CCTV clips.
+  # Usage:  docker compose run pipeline-video <store-id> <clips-folder>
+  # Example: docker compose run pipeline-video ST1007 "Store 1"
+  #          docker compose run pipeline-video ST1008 "Store 2"
+  pipeline-video:
+    build:
+      context: ./pipeline
+      args:
+        WITH_VIDEO: "1"
+    environment:
+      API_URL: http://api:8000
+    volumes:
+      - ./data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    entrypoint: ["python", "run.py", "--mode", "video"]
+    command: ["--store-id", "ST1008", "--clips", "/data/Store 2",
+              "--layout", "/data/store_layout.json",
+              "--pos", "/data/pos_transactions.csv",
+              "--api-url", "http://api:8000"]
+    profiles: ["video"]
 
   dashboard:
     build:
@@ -77,7 +98,7 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      - api
     restart: unless-stopped
 
 volumes:

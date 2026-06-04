@@ -1,6 +1,0 @@
-# Minimal deps for SYNTHETIC mode (default demo) — fast, lightweight build.
-# Real-video / webcam modes additionally need the packages in requirements.txt
-# (ultralytics, torch, deep-sort-realtime).
-numpy==1.26.4
-opencv-python-headless==4.10.0.84
-redis==5.0.8

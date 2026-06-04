@@ -1,317 +1,171 @@
-# 🛒 AI-Powered Store Intelligence System
+# Store Intelligence System
 
-Real-time retail analytics from CCTV video. The system detects and tracks
-people, maps them to store zones, derives live business metrics, detects
-anomalies, streams events, persists analytics, and renders everything on a
-live dashboard.
+Turns retail CCTV footage into a live **offline conversion-rate API** — the same funnel analytics an e-commerce site has, applied to a physical store.
 
 ```
-Video  ──▶  AI (detect + track)  ──▶  Events  ──▶  Stream  ──▶  Analytics  ──▶  Dashboard
+CCTV clips ──▶ Detection Pipeline ──▶ events ──▶ POST /events/ingest ──▶ Postgres ──▶ Analytics API ──▶ Dashboard
+                                                          ▲
+                                         pos_transactions.csv  (conversion correlation)
 ```
-
-> **TL;DR — run it:** `docker compose up --build` then open
-> **http://localhost:3000**. No real footage or GPU required — the AI service
-> runs in built-in **synthetic** mode by default.
 
 ---
 
-## Table of contents
-- [Quick start](#quick-start)
-- [What you get](#what-you-get)
-- [Architecture](#architecture)
-- [Tech stack & why](#tech-stack--why)
-- [Running modes (video source)](#running-modes-video-source)
-- [API reference](#api-reference)
-- [Event types](#event-types)
-- [Configuration](#configuration)
-- [Edge cases handled](#edge-cases-handled)
-- [Project structure](#project-structure)
-- [Local dev (without Docker)](#local-dev-without-docker)
-- [Limitations & future work](#limitations--future-work)
-
----
-
-## Quick start
-
-Requirements: Docker + Docker Compose.
+## Quick Start — Demo Mode (no clips needed)
 
 ```bash
-docker compose up --build
+git clone <repo-url>
+cd store-intelligence-system
+docker compose up --build          # starts postgres + api + pipeline (synthetic) + dashboard
+# Dashboard  → http://localhost:3000
+# API docs   → http://localhost:8000/docs
+python assertions.py               # run the 10 example assertions (expect 10/10)
 ```
 
-| Service       | URL                                |
-|---------------|------------------------------------|
-| Dashboard     | http://localhost:3000              |
-| API + Swagger | http://localhost:8000/docs         |
-| Health        | http://localhost:8000/health       |
-| Live frame    | http://localhost:8000/frame        |
-
-Within a few seconds the dashboard shows live occupancy, a zone heatmap, an
-event stream, alerts, and a 24h trend chart. Anomalies (overload, loitering,
-crowd spikes) start firing automatically as the simulated shoppers move.
-
-Stop with `Ctrl+C`; wipe data with `docker compose down -v`.
+The `pipeline` service auto-generates a realistic day of events aligned to the real POS data and ingests them. No CCTV clips required for the demo.
 
 ---
 
-## What you get
+## Setting Up with Real Data (CCTV Clips + POS)
 
-- **Detection & tracking** — YOLOv8 person detection + DeepSORT tracking (with
-  an IoU-tracker fallback), assigning stable IDs across frames.
-- **Zone analytics** — configurable rectangular zones, per-zone counts, dwell
-  time per tracked person, entries/exits.
-- **Anomaly detection** — 7 rule-based event types (overload, loitering, dead
-  zone, crowd spike, entry/exit, camera disconnect).
-- **Event streaming** — events flow over **Redis Streams**, consumed durably
-  into **PostgreSQL** via a consumer group.
-- **Real-time APIs** — FastAPI with live occupancy, alerts, analytics summary,
-  heatmap, trends, recent events, and a WebSocket stream.
-- **Live dashboard** — React + Recharts: annotated video feed, KPIs, heatmap,
-  live event ticker, alerts panel, traffic trends.
-- **One-command deploy** — full `docker compose up --build`.
+### Step 1 — Folder structure
 
----
-
-## Architecture
+Create one folder per store under `data/`:
 
 ```
-                          ┌──────────────────────────────────────────────┐
-                          │                  AI SERVICE                    │
-   Video / Webcam /       │                                                │
-   Synthetic   ──────────▶│  read → YOLOv8 detect → DeepSORT track →       │
-                          │  zone analysis → anomaly rules                 │
-                          │        │                 │           │         │
-                          └────────┼─────────────────┼───────────┼─────────┘
-                                   │ events          │ occupancy │ frame
-                                   ▼                 ▼ (+frame, heartbeat)
-                          ┌─────────────────────────────────────────────┐
-                          │                    REDIS                      │
-                          │  Stream: store:events   Keys: occupancy /     │
-                          │  latest_frame / heartbeat                     │
-                          └───────┬───────────────────────────┬──────────┘
-              consumer group      │                           │ live reads
-           (durable, at-least-once)                           │
-                          ▼                                    ▼
-              ┌────────────────────┐              ┌──────────────────────────┐
-              │     POSTGRESQL     │◀─────────────│         BACKEND           │
-              │ events / alerts /  │  persist +   │   FastAPI (REST + WS)     │
-              │ analytics_snapshots│  aggregate   │   + Redis consumer thread │
-              └────────────────────┘              └────────────┬─────────────┘
-                                                    REST / WebSocket
-                                                               ▼
-                                                  ┌──────────────────────────┐
-                                                  │   REACT DASHBOARD (nginx) │
-                                                  │  feed · metrics · alerts  │
-                                                  │  heatmap · trends · events│
-                                                  └──────────────────────────┘
+data/
+├── store_layout.json         ← ALL stores in one file (or per-store files merged)
+├── pos_transactions.csv      ← ALL stores' POS transactions
+└── clips/
+    ├── store1/
+    │   ├── entry.mp4
+    │   ├── zone.mp4
+    │   └── billing_area.mp4
+    └── store2/
+        ├── entry_1.mp4       ← rename from "entry 1.mp4"
+        ├── entry_2.mp4       ← rename from "entry 2.mp4"
+        ├── zone.mp4
+        └── billing_area.mp4
 ```
 
-A deeper explanation of every decision and data flow lives in
-**[DESIGN.md](DESIGN.md)**.
+**Rename rule for clip files** — the filename must contain one of these keywords:
+| Keyword in filename | Maps to camera |
+|---|---|
+| `billing`, `billing_area`, `cash` | CAM_BILLING_01 |
+| `entry 2`, `entry2`, `entry_2` | CAM_ENTRY_02 |
+| `entry`, `entry 1`, `entry1` | CAM_ENTRY_01 |
+| `zone`, `floor`, `main` | CAM_FLOOR_01 |
 
----
-
-## Tech stack & why
-
-| Layer      | Choice                          | Why |
-|------------|---------------------------------|-----|
-| Detection  | **YOLOv8n** (ultralytics)       | Pre-trained on COCO (`person` class), nano = CPU-friendly, no training needed |
-| Tracking   | **DeepSORT** (+ IoU fallback)   | Industry-standard multi-object tracking; fallback keeps the demo running anywhere |
-| AI service | **Python 3.11**                 | Only practical choice for the CV/ML ecosystem |
-| Backend    | **FastAPI + Uvicorn**           | Async, native WebSocket, auto OpenAPI docs, type-safe via Pydantic |
-| Streaming  | **Redis Streams**               | Durable consumer groups without Kafka's operational weight — right-sized for this scale |
-| Storage    | **PostgreSQL**                  | Reliable relational store; JSONB gives schema flexibility for event metadata |
-| Dashboard  | **React + Vite + Recharts**     | Fast DX, standard charts, served as static files by nginx |
-| Infra      | **Docker Compose**              | Single command brings up all five services with health-gated startup |
-
-See [DESIGN.md](DESIGN.md) for the full trade-off analysis (e.g. Redis vs Kafka,
-rule-based vs ML anomalies, polling vs push).
-
----
-
-## Running modes (video source)
-
-Set `VIDEO_SOURCE` (env / `.env` / compose):
-
-| Value                    | Behaviour |
-|--------------------------|-----------|
-| `synthetic` *(default)*  | Built-in shopper simulator — no footage, no ML deps, always populated |
-| `/data/sample_store.mp4` | Reads a mounted video file in a loop, runs YOLO+DeepSORT |
-| `0`                      | Webcam (live demo) |
-
-Generate a throwaway sample video for the file path:
+### Step 2 — Convert your POS CSV
 
 ```bash
-python scripts/simulate_feed.py --out data/sample_store.mp4 --seconds 30
+python scripts/prepare_pos.py \
+  --raw  data/raw/POS_sample_transactions.csv \
+  --out  data/pos_transactions.csv \
+  --roster data/staff_roster.json
 ```
 
-To enable real YOLO detection in Docker, build the AI image with the full
-requirements (heavier image):
+Handles both formats automatically (invoice-level or order-level CSV). Outputs one row per unique transaction timestamp, IST → UTC.
 
-```yaml
-# docker-compose.yml -> ai-service.build.args
-args:
-  REQS: requirements.txt
-```
+### Step 3 — Create store_layout.json from the store layout PNG
 
----
+The layout PNG is a visual reference. You must create a `store_layout.json` that describes:
+- Which zones exist (ENTRANCE, MAKEUP, CASH_COUNTER…)
+- Which camera covers each zone
+- Where each zone is in the **video frame** (pixel bounding box)
 
-## API reference
-
-Interactive docs: **http://localhost:8000/docs**
-
-| Method | Path                              | Description |
-|--------|-----------------------------------|-------------|
-| GET    | `/health`                         | Service + dependency status |
-| GET    | `/occupancy`                      | Live total + per-zone counts + camera status |
-| GET    | `/alerts?active_only=true`        | Active/recent alerts |
-| POST   | `/alerts/{id}/resolve`            | Mark an alert resolved |
-| GET    | `/analytics/summary?hours=24`     | Peak hour, dwell, busiest zone, event breakdown |
-| GET    | `/analytics/heatmap?hours=24`     | Per-zone current/avg/peak occupancy |
-| GET    | `/analytics/trends?hours=24`      | Hourly occupancy + event time series |
-| GET    | `/analytics/events?limit=50`      | Recent persisted events |
-| GET    | `/config/zones` · POST `/config/zones` | Read / override zone rectangles |
-| GET    | `/frame`                          | Latest annotated frame (JPEG) |
-| WS     | `/ws/stream`                      | Live ticks: occupancy + events + frame |
-
-Example:
-
-```bash
-curl http://localhost:8000/occupancy
-# {"total": 7, "zones": {"entrance": 2, "billing": 3, ...},
-#  "avg_dwell_seconds": 12.4, "camera_online": true}
-```
-
----
-
-## Event types
+**Quick approach:** Open a video frame in any image editor, draw rectangles around each zone, note the pixel coordinates → fill into the JSON template below.
 
 ```json
-{
-  "event_id": "uuid",
-  "timestamp": "2026-05-30T10:30:00Z",
-  "event_type": "ZONE_OVERLOAD",
-  "zone": "billing",
-  "count": 6,
-  "severity": "HIGH",
-  "metadata": { "threshold": 5 }
-}
+[
+  {
+    "store_id": "ST1008",
+    "store_name": "Brigade_Bangalore_Store2",
+    "open_hours": { "open": "11:00", "close": "22:00", "tz": "Asia/Kolkata" },
+    "cameras": [
+      { "camera_id": "CAM_ENTRY_01",  "clip_keywords": ["entry 1", "entry_1", "entry1"] },
+      { "camera_id": "CAM_ENTRY_02",  "clip_keywords": ["entry 2", "entry_2", "entry2"] },
+      { "camera_id": "CAM_FLOOR_01",  "clip_keywords": ["zone", "floor"] },
+      { "camera_id": "CAM_BILLING_01","clip_keywords": ["billing", "billing_area"] }
+    ],
+    "zones": [
+      { "zone_id": "ENTRANCE_MAIN",  "camera_id": "CAM_ENTRY_01",  "bbox": [0,0,1920,200], "is_entry_threshold": true,  "is_billing": false, "sku_zone": null },
+      { "zone_id": "ENTRANCE_SIDE",  "camera_id": "CAM_ENTRY_02",  "bbox": [0,0,1920,200], "is_entry_threshold": true,  "is_billing": false, "sku_zone": null },
+      { "zone_id": "MAKEUP_ZONE",    "camera_id": "CAM_FLOOR_01",  "bbox": [0,0,640,540],  "is_entry_threshold": false, "is_billing": false, "sku_zone": "makeup" },
+      { "zone_id": "SKINCARE_ZONE",  "camera_id": "CAM_FLOOR_01",  "bbox": [640,0,1280,540],"is_entry_threshold": false,"is_billing": false, "sku_zone": "skin" },
+      { "zone_id": "CASH_COUNTER",   "camera_id": "CAM_BILLING_01","bbox": [0,0,1920,1080],"is_entry_threshold": false, "is_billing": true,  "sku_zone": null }
+    ],
+    "staff_roster": []
+  }
+]
 ```
 
-| Event                  | Severity | Trigger |
-|------------------------|----------|---------|
-| `PERSON_ENTERED`       | INFO     | A new tracked person appears |
-| `PERSON_EXITED`        | INFO     | A tracked person leaves |
-| `ZONE_OVERLOAD`        | HIGH     | Zone count exceeds threshold |
-| `PERSON_LOITERING`     | MEDIUM   | Same person in a zone > N seconds |
-| `DEAD_ZONE`            | MEDIUM   | An expected-active zone empty too long |
-| `ANOMALY_CROWD_SPIKE`  | HIGH     | Total count jumps ≥ N× suddenly |
-| `CAMERA_DISCONNECT`    | HIGH     | No frames from a live camera within timeout |
-
----
-
-## Configuration
-
-All tunables are environment variables (see [.env.example](.env.example)).
-Key ones:
-
-| Variable                  | Default     | Meaning |
-|---------------------------|-------------|---------|
-| `VIDEO_SOURCE`            | `synthetic` | Input mode |
-| `PROCESS_EVERY_N`         | `2`         | Process every Nth frame (CPU control) |
-| `ZONE_OVERLOAD_THRESHOLD` | `5`         | People in a zone before overload fires |
-| `LOITERING_SECONDS`       | `30`        | Dwell time before loitering fires |
-| `DEAD_ZONE_SECONDS`       | `40`        | Idle time before dead-zone fires |
-| `CROWD_SPIKE_FACTOR`      | `2.0`       | Multiplier for crowd-spike detection |
-| `EVENT_DEDUP_SECONDS`     | `10`        | Rate-limit window per (type, zone) |
-
-Zones are defined in [ai-service/config.py](ai-service/config.py) and can be
-overridden at runtime via `POST /config/zones`.
-
----
-
-## Edge cases handled
-
-| Case                | Handling |
-|---------------------|----------|
-| No real footage     | Defaults to synthetic mode; never an empty system |
-| Bad/unopenable file | AI service falls back to synthetic and logs it |
-| End of video file   | Loops back to frame 0 |
-| Camera disconnect   | Emits `CAMERA_DISCONNECT`; backend marks camera offline via heartbeat |
-| Empty / None frame  | Skipped safely |
-| Low / high FPS      | `PROCESS_EVERY_N` frame skipping + synthetic FPS pacing |
-| Duplicate / noisy events | De-dup + rate limiting per (type, zone) window |
-| Crowd spikes        | Stream is capped (`MAXLEN`); events rate-limited |
-| Redis outage        | Publisher & API reconnect; API degrades gracefully |
-| Postgres outage     | Live reads still served from Redis; consumer retries; tables auto-created with retry on startup |
-| Poison event        | Acked and dropped so the consumer never stalls |
-
----
-
-## Project structure
-
-```
-store-intelligence-system/
-├── docker-compose.yml          # all services, health-gated startup
-├── .env.example
-├── README.md  ·  DESIGN.md
-├── ai-service/                 # detection + tracking + events
-│   ├── main.py                 # pipeline orchestrator
-│   ├── detector.py             # YOLOv8 wrapper (lazy import)
-│   ├── tracker.py              # DeepSORT + IoU fallback
-│   ├── zone_analyzer.py        # zones, dwell, entries/exits
-│   ├── anomaly_detector.py     # rule-based events
-│   ├── event_publisher.py      # Redis stream + state + frame
-│   ├── synthetic_source.py     # built-in shopper simulator
-│   └── config.py
-├── backend/                    # FastAPI
-│   ├── main.py                 # app, lifespan, health, /frame
-│   ├── database.py             # SQLAlchemy models + init
-│   ├── redis_consumer.py       # stream -> Postgres (consumer group)
-│   ├── redis_client.py         # live reads
-│   ├── models.py               # Pydantic schemas
-│   └── routers/                # occupancy · alerts · analytics · config · ws
-├── dashboard/                  # React + Vite + Recharts (nginx)
-│   └── src/{App.jsx, components/, hooks/}
-├── scripts/simulate_feed.py    # generate a sample video file
-└── data/                       # mount point for footage
-```
-
----
-
-## Local dev (without Docker)
-
-You still need Redis + Postgres running (e.g. via the compose file for just
-those two: `docker compose up redis postgres`).
+### Step 4 — Run detection on real clips
 
 ```bash
-# AI service (synthetic mode needs only the minimal deps)
-cd ai-service
-pip install -r requirements-min.txt
-REDIS_URL=redis://localhost:6379 VIDEO_SOURCE=synthetic python main.py
+# Option A: Docker (recommended)
+docker compose up --build -d postgres api dashboard   # start infrastructure
+docker compose run -e WITH_VIDEO=1 pipeline \
+  python run.py --mode video \
+  --clips /data/clips/store2 \
+  --layout /data/store_layout.json \
+  --pos /data/pos_transactions.csv \
+  --api-url http://api:8000
 
-# Backend
-cd backend
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+# Option B: Local Python
+pip install ultralytics opencv-python-headless
+python pipeline/run.py --mode video \
+  --clips data/clips/store2 \
+  --layout data/store_layout.json \
+  --pos data/pos_transactions.csv \
+  --api-url http://localhost:8000
+```
 
-# Dashboard
-cd dashboard
-npm install
-npm run dev   # http://localhost:3000
+Events are written to `data/sample_events.jsonl` and POSTed to the API in real time.
+
+---
+
+## API Reference
+
+Base URL: `http://localhost:8000` · Interactive docs: `/docs`
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| POST | `/events/ingest` | Ingest ≤500 events. Idempotent by `event_id`. Partial success on malformed. |
+| GET | `/stores/{id}/metrics` | `unique_visitors`, **`conversion_rate`**, `avg_dwell_per_zone`, `queue_depth`, `abandonment_rate` |
+| GET | `/stores/{id}/funnel` | Entry → Zone Visit → Billing Queue → Purchase, with drop-off % per stage |
+| GET | `/stores/{id}/heatmap` | Per-zone `visit_frequency` + `avg_dwell_seconds`, normalised score 0–100 |
+| GET | `/stores/{id}/anomalies` | Queue spike / conversion drop / dead zone, with `severity` + `suggested_action` |
+| GET | `/health` | DB status, last event per store, `STALE_FEED` warning |
+
+**Example — query Store 2:**
+```bash
+curl http://localhost:8000/stores/ST1008/metrics
 ```
 
 ---
 
-## Limitations & future work
+## Tests
 
-- **Rule-based anomalies** — interpretable and fast, but not adaptive. Next:
-  learn per-zone/per-hour baselines for statistical anomaly detection.
-- **Single camera** — the pipeline is per-stream. Multi-camera would add a
-  `camera_id` dimension and a stream per camera (Redis Streams scale to this).
-- **No re-identification across cameras** — DeepSORT IDs are per-stream.
-- **Synthetic shapes ≠ real people** for YOLO; use real footage for accuracy.
-- **Auth** — APIs are open for the demo; add JWT/API keys for production.
-- **Scaling** — for very high throughput, swap Redis Streams for Kafka and run
-  multiple AI workers behind a frame queue (see DESIGN.md).
+```bash
+cd store-intelligence-system
+python -m pytest tests --cov=app       # ~95% coverage, 20 tests
 ```
+
+Covers: empty store, all-staff, zero-purchase, re-entry dedup, idempotency, partial-success ingest, DB-unavailable → 503.
+
+---
+
+## Stop / Reset
+
+```bash
+docker compose down        # stop containers, keep data
+docker compose down -v     # stop + wipe postgres volume (clean restart)
+```
+
+---
+
+## Companion Docs
+
+- [DESIGN.md](DESIGN.md) — Architecture + AI-Assisted Decisions
+- [CHOICES.md](CHOICES.md) — 3 key decisions (model, schema, API)
+- [PROJECT_GUIDE.md](PROJECT_GUIDE.md) — Complete walkthrough (file-by-file, API-by-API, full flow)

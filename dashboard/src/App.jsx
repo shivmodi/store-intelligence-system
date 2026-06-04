@@ -1,39 +1,37 @@
-import { useWebSocket } from './hooks/useWebSocket'
-import LiveMetrics from './components/LiveMetrics'
-import VideoFeed from './components/VideoFeed'
-import AlertPanel from './components/AlertPanel'
+import { STORE_ID, usePoll } from './api'
+import KpiBar from './components/KpiBar'
+import FunnelChart from './components/FunnelChart'
 import ZoneHeatmap from './components/ZoneHeatmap'
-import PeakHoursChart from './components/PeakHoursChart'
-import EventLog from './components/EventLog'
+import AnomalyPanel from './components/AnomalyPanel'
+import DwellChart from './components/DwellChart'
 
 export default function App() {
-  const { connected, tick, liveEvents } = useWebSocket()
-  const occupancy = tick?.occupancy ?? { total: 0, zones: {}, avg_dwell_seconds: 0 }
-  const cameraOnline = tick?.camera_online ?? false
+  // Poll the Intelligence API — proves the pipeline→API→dashboard loop is live.
+  const { data: metrics, connected } = usePoll(`/stores/${STORE_ID}/metrics`, 3000)
+  const { data: funnel } = usePoll(`/stores/${STORE_ID}/funnel`, 5000)
+  const { data: heatmap } = usePoll(`/stores/${STORE_ID}/heatmap`, 5000)
+  const { data: anomalies } = usePoll(`/stores/${STORE_ID}/anomalies`, 5000)
 
   return (
     <div className="app">
       <div className="header">
-        <h1>🛒 Store Intelligence System</h1>
+        <h1>🛒 Store Intelligence — {STORE_ID}</h1>
         <span className="status-pill">
           <span className={`dot ${connected ? 'online' : 'offline'}`} />
-          {connected ? 'Connected' : 'Reconnecting…'}
+          {connected ? 'Live' : 'Reconnecting…'}
         </span>
       </div>
 
-      <div className="grid">
-        <VideoFeed frame={tick?.frame} cameraOnline={cameraOnline} />
-        <LiveMetrics occupancy={occupancy} />
+      <KpiBar metrics={metrics} />
+
+      <div className="grid" style={{ marginTop: 16 }}>
+        <FunnelChart funnel={funnel} />
+        <AnomalyPanel anomalies={anomalies} />
       </div>
 
-      <div className="grid-3">
-        <ZoneHeatmap zones={occupancy.zones} />
-        <AlertPanel liveEvents={liveEvents} />
-        <EventLog liveEvents={liveEvents} />
-      </div>
-
-      <div style={{ marginTop: 16 }}>
-        <PeakHoursChart />
+      <div className="grid" style={{ marginTop: 16 }}>
+        <ZoneHeatmap heatmap={heatmap} />
+        <DwellChart metrics={metrics} />
       </div>
     </div>
   )
