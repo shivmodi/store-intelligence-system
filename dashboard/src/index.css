@@ -28,8 +28,25 @@ body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 20px;
+  gap: 16px;
 }
 .header h1 { font-size: 22px; margin: 0; }
+.store-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.store-control select {
+  min-width: 110px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
 .status-pill {
   display: inline-flex;
   align-items: center;

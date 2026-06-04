@@ -23,10 +23,15 @@ def compute_funnel(db: Session, store_id: str,
     win = build_window(db, store_id, window_hours)
     customers = win.customer_sessions
 
-    entry = sum(1 for s in customers if s.entered)
-    zone_visit = sum(1 for s in customers if s.entered and s.zones_visited)
-    billing_queue = sum(1 for s in customers if s.joined_billing_queue)
-    purchase = sum(1 for s in customers if s.converted)
+    entered_sessions = [s for s in customers if s.entered]
+    zone_sessions = [s for s in entered_sessions if s.zones_visited]
+    billing_sessions = [s for s in zone_sessions if s.joined_billing_queue]
+    purchase_sessions = [s for s in billing_sessions if s.converted]
+
+    entry = len(entered_sessions)
+    zone_visit = len(zone_sessions)
+    billing_queue = len(billing_sessions)
+    purchase = len(purchase_sessions)
 
     stages: List[FunnelStage] = [
         FunnelStage(stage="entry", count=entry, drop_off_pct_from_prev=0.0),

@@ -2,7 +2,12 @@
 import { useEffect, useState } from 'react'
 
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
-export const STORE_ID = import.meta.env.VITE_STORE_ID || 'ST1008'
+export const DEFAULT_STORE_ID = import.meta.env.VITE_STORE_ID || 'ST1008'
+export const STORE_ID = DEFAULT_STORE_ID
+export const STORE_IDS = (import.meta.env.VITE_STORE_IDS || 'ST1007,ST1008')
+  .split(',')
+  .map((id) => id.trim())
+  .filter(Boolean)
 
 export async function getJSON(path) {
   const res = await fetch(`${API_URL}${path}`)

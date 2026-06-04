@@ -53,3 +53,17 @@ def test_funnel_is_monotonic(client):
 def test_funnel_empty_store(client):
     stages = client.get("/stores/ST_EMPTY/funnel").json()["stages"]
     assert all(s["count"] == 0 for s in stages)
+
+
+def test_orphan_billing_events_do_not_inflate_later_funnel_stages(client):
+    events = [
+        make_event(event_id="o1", visitor_id="VIS_entry", event_type="ENTRY"),
+        make_event(event_id="o2", visitor_id="VIS_billing_only",
+                   event_type="BILLING_QUEUE_JOIN", zone_id="CASH_COUNTER",
+                   metadata={"queue_depth": 3, "sku_zone": None, "session_seq": 1}),
+    ]
+    _ingest(client, events)
+    stages = client.get("/stores/ST1008/funnel").json()["stages"]
+    counts = [s["count"] for s in stages]
+    assert counts == [1, 0, 0, 0]
+    assert all(0 <= s["drop_off_pct_from_prev"] <= 100 for s in stages)

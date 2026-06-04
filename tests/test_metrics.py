@@ -3,9 +3,11 @@
 #   (conversion 0.0 not null), and a real conversion check where converted
 #   visitors equal the number of correlated POS transactions."
 # CHANGES MADE: Used the project's own synthetic generator seeded with the REAL
-#   pos_transactions.csv so the conversion assertion (23 converted == 23 txns)
-#   is a genuine end-to-end correlation check, not a hand-mocked number. Added
-#   the staff-exclusion case as a separate test rather than folding it in.
+#   pos_transactions.csv so the conversion assertion is a genuine end-to-end
+#   correlation check, not a hand-mocked number. Kept the expected visitor count
+#   tied to the generator contract: one converter per POS row plus 22 non-staff
+#   non-converters. Added the staff-exclusion case as a separate test rather
+#   than folding it in.
 import csv
 import os
 
@@ -67,9 +69,9 @@ def test_real_conversion_matches_pos(client):
     events = generate("ST1008", pos)          # deterministic (seed=42)
     _ingest(client, events)
     body = client.get("/stores/ST1008/metrics").json()
-    assert body["total_transactions"] == len(pos) == 23
-    assert body["converted_visitors"] == 23   # one visitor per POS txn
-    assert body["unique_visitors"] == 45       # converters + browsers (no staff)
+    assert body["total_transactions"] == len(pos)
+    assert body["converted_visitors"] == len(pos)   # one visitor per POS txn
+    assert body["unique_visitors"] == len(pos) + 22  # converters + browsers (no staff)
     assert 0.4 < body["conversion_rate"] < 0.6
     # staff roam many zones but never appear in customer metrics
     assert body["current_queue_depth"] >= 1

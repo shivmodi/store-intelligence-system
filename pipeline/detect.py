@@ -98,6 +98,8 @@ def process_clips(clips_dir: str, layout_path: str, store_id: str,
     model = YOLO(os.getenv("YOLO_MODEL", "yolov8n.pt"))
     conf_thr = float(os.getenv("YOLO_CONF", "0.25"))   # low: keep occluded, flag them
     process_every = int(os.getenv("PROCESS_EVERY_N", "3"))
+    progress_every = int(os.getenv("PROGRESS_EVERY_FRAMES", "300"))
+    max_frames = int(os.getenv("MAX_FRAMES_PER_CLIP", "0"))
 
     events: List[dict] = []
     # per (camera, track) -> running state for zone/dwell bookkeeping
@@ -132,15 +134,34 @@ def process_clips(clips_dir: str, layout_path: str, store_id: str,
 
         cap = cv2.VideoCapture(clip)
         fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         clip_start = _clip_epoch(clip, pos_rows)
         tracker = CameraTracker()
         frame_idx = 0
+        print(
+            f"Processing {os.path.basename(clip)} as {cam_id} "
+            f"({total_frames} frames @ {fps:.1f}fps, every {process_every})",
+            flush=True,
+        )
 
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
             frame_idx += 1
+            if max_frames and frame_idx > max_frames:
+                print(
+                    f"Stopping {os.path.basename(clip)} at frame {frame_idx - 1} "
+                    f"because MAX_FRAMES_PER_CLIP={max_frames}",
+                    flush=True,
+                )
+                break
+            if progress_every and frame_idx % progress_every == 0:
+                print(
+                    f"  {os.path.basename(clip)} frame {frame_idx}/{total_frames or '?'} "
+                    f"events={len(events)}",
+                    flush=True,
+                )
             if frame_idx % process_every:
                 continue
             ep = clip_start + frame_idx / fps

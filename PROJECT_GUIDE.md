@@ -1,385 +1,630 @@
-# PROJECT GUIDE — Store Intelligence System
+# Project Guide - Store Intelligence System
 
-Everything in one place: what the problem asks, what we built, how every file works,
-how to set up real data, and the complete data flow end to end.
+This guide explains the whole project in plain terms: what the challenge asks,
+what this repo implements, where data goes, how each component works, how to run
+real CCTV mode, and how to interpret the output.
 
-Companion docs → [README.md](README.md) (quick start) · [DESIGN.md](DESIGN.md) · [CHOICES.md](CHOICES.md)
+## 1. What The Problem Statement Asked
 
----
+The challenge is end-to-end:
 
-## 1. The Problem
-
-**Business context.** Apex Retail runs 40 physical stores. Online analytics are mature;
-offline stores are a blind spot. Build a system starting from raw CCTV footage that
-produces one **North Star metric**:
-
-```
-Offline Store Conversion Rate = converted unique visitors ÷ total unique visitors
+```text
+Raw CCTV clips -> Detection Layer -> Event Stream -> Intelligence API -> Live Dashboard
 ```
 
-**Pipeline stages (all yours to build):**
-```
-Raw CCTV ──▶ Detection Layer ──▶ Event Stream ──▶ Intelligence API ──▶ Live Dashboard
-```
+The input dataset contains:
 
-### What the problem statement gives you (dataset ZIP)
-| File | What it is |
-|---|---|
-| CCTV clips | 3 cameras per store: Entry/Exit · Main floor · Billing area |
-| `store_layout.json` | Zone definitions — camera coverage, open hours **(should be JSON, you may get PNG)** |
-| `pos_transactions.csv` | POS records: `store_id, transaction_id, timestamp, basket_value_inr` |
-| `sample_events.jsonl` | 200 example events in the required schema |
-| `assertions.py` | 10 API assertions your system must pass |
+- CCTV clips: entry/exit camera, main floor camera, billing camera
+- store layout plan: zones, camera coverage, open hours
+- `pos_transactions.csv`: `store_id, transaction_id, timestamp, basket_value_inr`
+- `sample_events.jsonl`: sample event schema
+- `assertions.py`: example API checks
 
-### What "converted" means
-No customer_id in POS. Correlation by **time + store**: visitor in billing zone within
-5 minutes before a transaction = converted. Each transaction converts at most 1 visitor.
+The output must include:
 
----
+- working containerised API
+- detection pipeline that emits structured JSONL events
+- event log file in JSONL format
+- `README.md`
+- `DESIGN.md` with an `AI-Assisted Decisions` section
+- `CHOICES.md` covering model selection, event schema, API architecture
+- tests and production behaviour
+- dashboard or terminal live metric display
 
-## 2. Problem Statement Requirements vs What We Built
+## 2. What This Repo Implements
 
-### Part A — Detection Pipeline (30 pts)
-| Requirement | Built | Where |
-|---|---|---|
-| Detect people in CCTV clips | YOLOv8n, conf ≥ 0.25 | `pipeline/detect.py` |
-| Track per-camera movement | IoU greedy matching (ByteTrack-style) | `pipeline/tracker.py` |
-| Stable `visitor_id` across frames | `VisitorRegistry` (appearance Re-ID) | `pipeline/tracker.py` |
-| Re-entry → `REENTRY` event, same visitor_id | RGB histogram exit gallery | `pipeline/tracker.py` |
-| Group entry → N separate `ENTRY` events | Per-box tracking, not per-crossing | `pipeline/detect.py` |
-| Staff flagged `is_staff=true`, excluded from metrics | POS roster + behavioural heuristic | `pipeline/detect.py` |
-| Partial occlusion → kept with true `confidence` | Low-conf never dropped | `pipeline/detect.py` |
-| Empty periods → no crash | API returns zeros | `app/metrics.py` |
-| Camera overlap dedup | Registry reconciles by appearance | `pipeline/tracker.py` |
-| Synthetic path (no clips) | POS-aligned 561-event generator | `pipeline/synthetic.py` |
-| Exact event schema | `event_id, store_id, camera_id, visitor_id, event_type, timestamp, zone_id, dwell_ms, is_staff, confidence, metadata` | `app/models.py` |
+### Part A - Detection Pipeline
 
-### Part B — Intelligence API (35 pts)
-| Endpoint | Requirement | Status |
-|---|---|---|
-| `POST /events/ingest` | ≤500 per call, idempotent by `event_id`, partial success | ✅ |
-| `GET /stores/{id}/metrics` | Unique visitors, conversion rate, avg dwell, queue depth, abandonment. Staff excluded. | ✅ |
-| `GET /stores/{id}/funnel` | Entry→Zone→Billing→Purchase, session-based (re-entry = 1 visitor) | ✅ |
-| `GET /stores/{id}/heatmap` | Zone freq + dwell, normalised 0–100, `data_confidence` flag | ✅ |
-| `GET /stores/{id}/anomalies` | Queue spike / conversion drop / dead zone with severity + `suggested_action` | ✅ |
-| `GET /health` | DB status, per-store last event, `STALE_FEED` if >10 min lag | ✅ |
+Files:
 
-### Part C — Production (20 pts)
-| Requirement | Status |
-|---|---|
-| `docker compose up` — one command, no manual steps | ✅ |
-| Structured logging: `trace_id, store_id, endpoint, latency_ms, event_count, status_code` | ✅ |
-| Idempotent ingest (test verifies re-POST → `duplicates`, not re-insert) | ✅ |
-| DB unavailable → HTTP 503 with structured body, no raw stack trace | ✅ |
-| Tests >70% coverage (edge cases: empty store, all-staff, zero-purchase, re-entry) | ✅ (~95%) |
-| README: 5-command setup + how to run pipeline on clips | ✅ |
-
-### Part D — AI Engineering (15 pts)
-| Deliverable | Status |
-|---|---|
-| `# PROMPT:` / `# CHANGES MADE:` blocks at top of each test file | ✅ |
-| `DESIGN.md` with "AI-Assisted Decisions" section (2–3 places) | ✅ |
-| `CHOICES.md`: model, schema, API architecture decisions | ✅ |
-
-### Part E — Live Dashboard (bonus +10)
-| Requirement | Status |
-|---|---|
-| At least one metric updating live as events flow | ✅ React dashboard, polls every 3s |
-| Web UI (scores higher than terminal) | ✅ http://localhost:3000 |
-
-### Acceptance Gate (must pass all 5)
-| Check | Status |
-|---|---|
-| 1. `docker compose up` starts API | ✅ |
-| 2. README explains how to run pipeline on clips | ✅ |
-| 3. `POST /events/ingest` accepts without 5xx | ✅ |
-| 4. `GET /stores/ST1008/metrics` returns valid JSON | ✅ |
-| 5. `DESIGN.md` + `CHOICES.md` exist, >250 words | ✅ |
-
----
-
-## 3. Architecture
-
-```
-        ┌──────────── DETECTION PIPELINE (pipeline/) ───────────┐
-        │                                                        │
- CCTV   │  detect.py: YOLOv8 → CameraTracker (IoU)              │
- clips ─┼──▶        → VisitorRegistry (Re-ID, REENTRY)           │
-        │           → zone mapping (store_layout.json bboxes)    │
-        │           → events                                      │
-        │  OR                                                     │
- (none) │  synthetic.py: POS-aligned synthetic events            │
-        └─────────────────────┬──────────────────────────────────┘
-                               │  emit.py  (batches of ≤500)
-                               ▼
-                    POST /events/ingest
-        ┌──────────── INTELLIGENCE API (app/) ─────────────────────┐
-        │ ingestion.py  validate · dedup (event_id PK) · persist    │
-        │        ▼                                                   │
-        │   PostgreSQL / SQLite  (one `events` table)    ◀── POS    │
-        │        ▼             live computation, no cache           │
-        │  sessions.py → metrics · funnel · heatmap · anomalies     │
-        │  logging_mw.py  (trace_id JSON log per request)           │
-        └───────────────────────────┬──────────────────────────────┘
-                                    │  REST poll every 3–5s
-                                    ▼
-                         DASHBOARD (dashboard/)
-                   KPIs · Funnel · Heatmap · Anomalies · Dwell
+```text
+pipeline/run.py       CLI entrypoint
+pipeline/synthetic.py demo generator, no videos needed
+pipeline/detect.py    real CCTV YOLO/OpenCV pipeline
+pipeline/tracker.py   IoU tracking + simple appearance Re-ID
+pipeline/emit.py      writes JSONL and POSTs to API in batches
 ```
 
----
+Real CCTV mode:
 
-## 4. File-by-File Reference
-
-### `pipeline/` — Detection layer
-
-| File | Input | Output | Key logic |
-|---|---|---|---|
-| `run.py` | CLI args `--mode synthetic\|video` | Calls synthetic or detect path | Orchestrator |
-| `synthetic.py` | `pos_transactions.csv` | 561 schema-correct events | POS-aligned, all edge cases |
-| `detect.py` | MP4 clips + `store_layout.json` | Events list | YOLO → tracker → zones → emit |
-| `tracker.py` | Bounding boxes per frame | Stable `visitor_id` | CameraTracker (IoU) + VisitorRegistry (Re-ID) |
-| `emit.py` | Events list | JSONL file + HTTP POST | Batches 500 at a time |
-
-### `app/` — Intelligence API
-
-| File | Role |
-|---|---|
-| `main.py` | FastAPI app: routes, CORS, startup (init_db + load), 503/500 handlers |
-| `models.py` | Pydantic: `Event` schema (validation) + all response models |
-| `db.py` | SQLAlchemy: `EventRow` table, `event_id` as PK (idempotency) |
-| `store_data.py` | Loads `store_layout.json` + `pos_transactions.csv` at startup |
-| `ingestion.py` | Validate → dedup → persist, partial success |
-| `sessions.py` | `build_window()`: events → per-visitor sessions + POS correlation |
-| `metrics.py` | Unique visitors, conversion rate, dwell, queue, abandonment |
-| `funnel.py` | Entry→Zone→Billing→Purchase, drop-off % |
-| `heatmap.py` | Zone freq + dwell, normalised 0–100 |
-| `anomalies.py` | Queue spike / conversion drop / dead zone |
-| `health.py` | DB connectivity + per-store last event + STALE_FEED |
-| `logging_mw.py` | JSON log per request (trace_id, latency_ms, …) |
-
-### `data/` — Reference data
-
-| File | What it is |
-|---|---|
-| `store_layout.json` | Zone/camera definitions (supports list for multiple stores) |
-| `pos_transactions.csv` | Real POS — `store_id, transaction_id, timestamp, basket_value_inr` |
-| `staff_roster.json` | Extracted from POS (if salesperson columns present) |
-| `sample_events.jsonl` | Generated example events (561 for demo) |
-| `clips/` | CCTV video files per store |
-
----
-
-## 5. Setting Up with Real Data
-
-### You received a dataset ZIP per store containing:
-```
-Store 2/
-  billing_area.mp4      ← billing counter camera
-  entry 1.mp4           ← entry camera 1
-  entry 2.mp4           ← entry camera 2
-  zone.mp4              ← main floor camera
-  store 2 - layout.png  ← store diagram (visual reference only)
+```text
+MP4 clip -> OpenCV frames -> YOLOv8 person boxes -> tracker -> zone lookup
+         -> ENTRY / ZONE_ENTER / ZONE_DWELL / BILLING_QUEUE_JOIN events
 ```
 
-### Step 1 — Place video files
+Synthetic mode:
 
+```text
+POS rows -> realistic POS-aligned visitors -> schema-correct events
 ```
-data/clips/
-  store2/
-    entry_1.mp4           ← rename "entry 1.mp4" (remove space)
-    entry_2.mp4           ← rename "entry 2.mp4"
+
+Synthetic mode is useful for API/dashboard demo and deterministic assertions.
+Real CCTV mode is the challenge-relevant path.
+
+### Part B - Intelligence API
+
+Files:
+
+```text
+app/main.py         FastAPI routes and startup
+app/models.py       Pydantic event and response schemas
+app/db.py           SQLAlchemy event table
+app/ingestion.py    validate, deduplicate, persist
+app/sessions.py     rebuild visitor sessions and POS conversion
+app/metrics.py      /metrics
+app/funnel.py       /funnel
+app/heatmap.py      /heatmap
+app/anomalies.py    /anomalies
+app/health.py       /health
+app/logging_mw.py   structured request logs
+```
+
+The API computes live from the `events` table. It does not use precomputed
+rollups, so metrics change when new events are ingested.
+
+### Part C - Production Readiness
+
+Implemented:
+
+- `docker compose up --build` starts the system
+- structured request logs include trace id, store id, endpoint, latency, event count, status
+- `POST /events/ingest` is idempotent by `event_id`
+- malformed events are rejected individually
+- database errors return structured 503 responses
+- tests cover the challenge edge cases
+
+### Part D - AI Engineering
+
+Implemented:
+
+- `DESIGN.md` explains architecture and AI-assisted decisions
+- `CHOICES.md` covers detection model, event schema, and API architecture
+- tests include prompt/change blocks
+
+### Part E - Dashboard
+
+Files:
+
+```text
+dashboard/src/App.jsx
+dashboard/src/api.js
+dashboard/src/components/*
+```
+
+Dashboard URL:
+
+```text
+http://localhost:3000
+```
+
+It polls:
+
+```text
+/stores/{store_id}/metrics
+/stores/{store_id}/funnel
+/stores/{store_id}/heatmap
+/stores/{store_id}/anomalies
+```
+
+The dashboard now has a store selector. If Store 1 real-video data was ingested,
+select `ST1007`. If synthetic/demo Store 2 data was ingested, select `ST1008`.
+
+## 3. Data Files And Where They Go
+
+Current local dataset layout:
+
+```text
+data/
+  store_layout.json
+  pos_transactions.csv
+  staff_roster.json
+  sample_events.jsonl
+  store1_video_medium_events.jsonl
+  Store 1/
+    CAM 1 - zone.mp4
+    CAM 2 - zone.mp4
+    CAM 3 - entry.mp4
+    CAM 5 - billing.mp4
+    Store 1 - layout.png
+  Store 2/
+    entry 1.mp4
+    entry 2.mp4
     zone.mp4
     billing_area.mp4
+    Store 2 - layout.png
 ```
 
-**PowerShell rename commands:**
-```powershell
-$d = "C:\...\data\clips\store2"
-New-Item -ItemType Directory $d -Force
-Rename-Item "entry 1.mp4" "entry_1.mp4"
-Rename-Item "entry 2.mp4" "entry_2.mp4"
+Logical store ids:
+
+```text
+Store 1 folder -> ST1007
+Store 2 folder -> ST1008
 ```
 
-### Step 2 — Convert POS CSV
+Docker mounts local `data/` as `/data` inside containers:
 
-```bash
-python scripts/prepare_pos.py \
-  --raw  data/raw/POS_sample_transactions.csv \
-  --out  data/pos_transactions.csv \
-  --roster data/staff_roster.json
+```text
+local:     data/Store 1
+container: /data/Store 1
 ```
 
-Handles both CSV formats (invoice-level with `invoice_number`, or order-level with `order_id`).
+That is why Docker commands use `/data/...` paths.
 
-### Step 3 — Create store_layout.json from PNG
+## 4. Layout PNG vs store_layout.json
 
-The PNG is **visual reference only** — the code needs pixel coordinates in the video frame.
+The problem statement mentions a store layout plan / `store_layout.json`. If the
+dataset gives a PNG, treat it as visual reference.
 
-**Process:**
-1. Open a video in VLC → Video → Take Snapshot (or pause and screenshot)
-2. Open screenshot in Paint / Photoshop
-3. Draw rectangles around each store zone, note pixel coordinates (x1, y1, x2, y2)
-4. Fill coordinates into `data/store_layout.json`
+The code does not read PNG directly.
 
-**Zone types needed:**
-- `is_entry_threshold: true` → ENTRY/EXIT events emitted here (use entry cam zones)
-- `is_billing: true` → POS correlation happens here (use billing cam zone)
-- All others → ZONE_ENTER/EXIT/DWELL events
+The code reads:
 
-**No camera count restriction** — the problem mentions 3 cameras as the minimum/standard. You had 4 (2 entry + 1 floor + 1 billing) for Store 2 — that's fine. Just define all 4 in `store_layout.json`.
-
-**Current `store_layout.json`** has approximate bboxes (1920×1080). Adjust after checking actual frame size with:
-```python
-import cv2
-cap = cv2.VideoCapture("data/clips/store2/zone.mp4")
-print(cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+```text
+data/store_layout.json
 ```
 
-### Step 4 — Run pipeline on real clips
+That JSON must define:
 
-```bash
-# Infrastructure up
-docker compose up --build -d postgres api dashboard
+- store id
+- camera ids
+- filename keywords for each camera
+- video frame width/height/fps hints
+- zone ids
+- zone bounding boxes in video pixel coordinates
+- which zone is entry threshold
+- which zone is billing
+- open hours
+- optional staff roster
 
-# Wait ~30s for API to be healthy, then run detection:
-docker compose run -e WITH_VIDEO=1 pipeline \
-  python run.py --mode video \
-  --clips /data/clips/store2 \
-  --layout /data/store_layout.json \
-  --pos /data/pos_transactions.csv \
-  --api-url http://api:8000
-
-# Check results
-curl http://localhost:8000/stores/ST1008/metrics
-```
-
----
-
-## 6. Event Schema
-
-Every event the pipeline emits:
+Example:
 
 ```json
 {
-  "event_id":   "uuid-v4",             // unique → idempotency key
-  "store_id":   "ST1008",              // from store_layout.json
-  "camera_id":  "CAM_ENTRY_01",        // which camera
-  "visitor_id": "VIS_abc123",          // stable per visit; REENTRY reuses it
-  "event_type": "ZONE_DWELL",          // see catalogue
-  "timestamp":  "2026-04-10T14:22:10Z",
-  "zone_id":    "MAKEUP_ZONE",         // null for ENTRY/EXIT
-  "dwell_ms":   8400,
-  "is_staff":   false,                 // excluded from customer metrics
-  "confidence": 0.91,                  // never suppressed
-  "metadata":   { "queue_depth": null, "sku_zone": "makeup", "session_seq": 5 }
+  "store_id": "ST1007",
+  "cameras": [
+    {
+      "camera_id": "CAM_ENTRY_01",
+      "clip_keywords": ["entry", "cam 3"],
+      "width": 1920,
+      "height": 1080,
+      "fps": 30
+    }
+  ],
+  "zones": [
+    {
+      "zone_id": "ENTRANCE",
+      "camera_id": "CAM_ENTRY_01",
+      "bbox": [0, 0, 1920, 350],
+      "is_entry_threshold": true,
+      "is_billing": false,
+      "sku_zone": null
+    }
+  ]
 }
 ```
 
-**Event types:** `ENTRY, EXIT, ZONE_ENTER, ZONE_EXIT, ZONE_DWELL` (every 30s), `BILLING_QUEUE_JOIN, BILLING_QUEUE_ABANDON, REENTRY`
+To improve real-video accuracy, pause a video frame, take a screenshot, inspect
+pixel coordinates, and tune the bboxes in `store_layout.json`.
 
----
+## 5. Store And Camera Count
 
-## 7. How Each API Endpoint Works
+The problem statement says the dataset is normally 5 stores, 3 angles each:
+
+- entry/exit
+- main floor
+- billing
+
+That is not a code restriction. This repo supports multiple stores and any number
+of cameras as long as `store_layout.json` defines them.
+
+Your current project has 2 store folders:
+
+```text
+ST1007: Store 1, 4 cameras
+ST1008: Store 2, 4 cameras
+```
+
+If a reviewer adds another store:
+
+1. Put videos under `data/Store X/`
+2. Add store entry to `data/store_layout.json`
+3. Add matching POS rows to `data/pos_transactions.csv`
+4. Run `pipeline-video --store-id <new_store_id> --clips "/data/Store X"`
+
+## 6. How To Run
+
+### Synthetic demo
+
+```powershell
+docker compose down -v --remove-orphans
+docker compose up --build
+```
+
+This starts postgres, API, synthetic pipeline, and dashboard. The synthetic
+pipeline generates `data/sample_events.jsonl` and ingests it.
+
+Use this when you need a clean API/dashboard demo.
+
+### Real-video infrastructure
+
+```powershell
+docker compose up --build -d postgres api dashboard
+```
+
+This starts only the backend/database/dashboard. Then run video detection as a
+separate one-shot job.
+
+### Real-video Store 1 fast test, no API ingest
+
+```powershell
+docker compose run --rm `
+  -e PROCESS_EVERY_N=30 `
+  -e MAX_FRAMES_PER_CLIP=1200 `
+  -e PROGRESS_EVERY_FRAMES=300 `
+  pipeline-video `
+  --store-id ST1007 `
+  --clips "/data/Store 1" `
+  --layout /data/store_layout.json `
+  --pos /data/pos_transactions.csv `
+  --out /data/store1_video_medium_events.jsonl `
+  --api-url http://api:8000 `
+  --no-ingest
+```
+
+Use this to create the JSONL event log without changing the API database.
+
+### Real-video Store 1 with API ingest
+
+```powershell
+docker compose run --rm `
+  -e PROCESS_EVERY_N=30 `
+  -e MAX_FRAMES_PER_CLIP=1200 `
+  -e PROGRESS_EVERY_FRAMES=300 `
+  pipeline-video `
+  --store-id ST1007 `
+  --clips "/data/Store 1" `
+  --layout /data/store_layout.json `
+  --pos /data/pos_transactions.csv `
+  --out /data/store1_video_events.jsonl `
+  --api-url http://api:8000
+```
+
+### Real-video Store 2 with API ingest
+
+```powershell
+docker compose run --rm `
+  -e PROCESS_EVERY_N=30 `
+  -e MAX_FRAMES_PER_CLIP=1200 `
+  -e PROGRESS_EVERY_FRAMES=300 `
+  pipeline-video `
+  --store-id ST1008 `
+  --clips "/data/Store 2" `
+  --layout /data/store_layout.json `
+  --pos /data/pos_transactions.csv `
+  --out /data/store2_video_events.jsonl `
+  --api-url http://api:8000
+```
+
+## 7. What The Video Command Means
+
+```text
+docker compose run --rm
+```
+
+Runs a temporary container and removes it after completion.
+
+```text
+-e PROCESS_EVERY_N=30
+```
+
+Process every 30th frame. On 30 fps video, this is roughly 1 analyzed frame per
+second. Lower values are more accurate but slower.
+
+```text
+-e MAX_FRAMES_PER_CLIP=1200
+```
+
+Stop each clip after 1200 frames. This is roughly 40 seconds for 30 fps and 48
+seconds for 25 fps. Use `0` or omit it for full clip processing.
+
+```text
+-e PROGRESS_EVERY_FRAMES=300
+```
+
+Print progress every 300 frames.
+
+```text
+pipeline-video
+```
+
+The Docker service with OpenCV, Ultralytics, YOLO, and Torch installed. Do not
+use the lightweight `pipeline` service for real CCTV mode.
+
+```text
+--store-id ST1007
+```
+
+Every emitted event gets `store_id=ST1007`.
+
+```text
+--clips "/data/Store 1"
+```
+
+Input folder inside the Docker container.
+
+```text
+--layout /data/store_layout.json
+```
+
+Machine-readable camera/zone definitions.
+
+```text
+--pos /data/pos_transactions.csv
+```
+
+POS file used to compute conversion and billing abandonment.
+
+```text
+--out /data/store1_video_medium_events.jsonl
+```
+
+Output event log file.
+
+```text
+--api-url http://api:8000
+```
+
+API address from inside Docker. `api` is the Compose service name.
+
+```text
+--no-ingest
+```
+
+Write JSONL only. Remove this flag when you want events POSTed into the API.
+
+## 8. How To Interpret Your Current Store 1 Output
+
+Your Store 1 medium run generated:
+
+```text
+80 events -> data/store1_video_medium_events.jsonl
+```
+
+Counts you observed:
+
+```text
+ENTRY = 6
+ZONE_ENTER = 51
+ZONE_DWELL = 7
+BILLING_QUEUE_JOIN = run the count command again cleanly
+```
+
+Meaning:
+
+- `ENTRY > 0`: entry camera produced visitor entries
+- `ZONE_ENTER > 0`: floor/zone cameras produced movement events
+- `ZONE_DWELL > 0`: at least some visitors stayed in a zone for 30+ seconds
+- `BILLING_QUEUE_JOIN > 0`: billing camera produced queue events
+
+The `Measure-Object` output only needs `Count`. Other fields are blank because
+PowerShell is counting matching text lines, not numeric values.
+
+Correct billing count command:
+
+```powershell
+Select-String '"event_type": "BILLING_QUEUE_JOIN"' data\store1_video_medium_events.jsonl | Measure-Object
+```
+
+Your API output for ST1007:
+
+```json
+{
+  "unique_visitors": 51,
+  "converted_visitors": 0,
+  "conversion_rate": 0.0,
+  "current_queue_depth": 11,
+  "total_transactions": 0
+}
+```
+
+This is internally consistent because `pos_transactions.csv` currently has no
+ST1007 transactions. No POS rows means:
+
+```text
+total_transactions = 0
+converted_visitors = 0
+conversion_rate = 0.0
+```
+
+The heatmap is useful because it shows real zone activity for ST1007.
+
+The funnel is forced to be monotonic (`Entry >= Zone Visit >= Billing Queue >=
+Purchase`) so noisy billing-camera-only detections cannot produce negative
+drop-off percentages. For cleaner stage counts, process longer clips and tune
+zone bboxes.
+
+## 9. Staff Handling
+
+The problem statement requires staff exclusion.
+
+This repo supports it at two levels:
+
+1. Event schema has `is_staff`
+2. API excludes `is_staff=true` sessions from customer metrics
+
+For synthetic events, staff cases are generated directly.
+
+For real video, staff classification is approximate. The implementation uses a
+lightweight heuristic based on repeated movement/long dwell and any available
+staff roster. This is defensible for the challenge, but if asked in follow-up,
+be honest: uniform-level staff recognition would need a stronger classifier or a
+small labeled sample.
+
+## 10. API Endpoints
 
 ### `POST /events/ingest`
+
+Input:
+
+```json
+{"events": [ ... ]}
 ```
-Input  → {"events": [...]} or bare list, max 500
-Steps  → validate each (Pydantic) → check DB duplicates (event_id PK)
-         → insert accepted → report malformed individually
-Output → {"received":561,"accepted":561,"duplicates":0,"rejected":0}
-```
+
+Behaviour:
+
+- max 500 events per batch
+- validates each event independently
+- deduplicates by `event_id`
+- stores accepted rows
+- reports rejected rows without crashing
 
 ### `GET /stores/{id}/metrics`
-```
-sessions.py: DB rows → group by visitor_id → VisitorSession objects
-             → _correlate_pos(): billing presence 5min before txn = converted
-metrics.py:  unique_visitors (staff excluded)
-             conversion_rate = converted / unique (0.0 if zero, never null)
-             avg_dwell_per_zone, queue_depth, abandonment_rate
-```
+
+Returns:
+
+- unique visitors
+- converted visitors
+- conversion rate
+- average dwell per zone
+- current queue depth
+- abandonment rate
+- transaction count
+- open/closed flag
 
 ### `GET /stores/{id}/funnel`
+
+Returns:
+
+```text
+Entry -> Zone Visit -> Billing Queue -> Purchase
 ```
-Same sessions → count per stage:
-  Entry:         entered=True
-  Zone Visit:    entered AND visited any non-billing zone
-  Billing Queue: joined_billing_queue=True
-  Purchase:      converted=True
-drop_off_pct_from_prev = (prev - cur) / prev * 100
-```
+
+The unit is session/visitor, not raw events.
 
 ### `GET /stores/{id}/heatmap`
-```
-Per zone: visit_frequency (count of sessions that visited)
-          avg_dwell_seconds (total dwell_ms / visits)
-score = 0–100 normalised (0.6×norm_freq + 0.4×norm_dwell)
-data_confidence = False if sessions_in_window < 20
-```
+
+Returns zone visit frequency, average dwell, and normalized 0-100 score.
 
 ### `GET /stores/{id}/anomalies`
-```
-BILLING_QUEUE_SPIKE: queue_depth ≥ 5 (WARN) or ≥ 10 (CRITICAL)
-CONVERSION_DROP:     today's rate vs 7-day avg (computed from DB)
-DEAD_ZONE:           zone with no visits in last 30 min while store is open
-Each has: severity (INFO/WARN/CRITICAL) + suggested_action string
-```
+
+Detects:
+
+- billing queue spike
+- conversion drop
+- dead zone
 
 ### `GET /health`
-```
-database: can we SELECT 1?
-per store: last event timestamp, lag_seconds (real wall clock, not event anchor)
-STALE_FEED: lag > 600s → warning
-```
 
----
+Returns database status and last event timestamp per store. A store is stale if
+last event lag is more than 10 minutes from the real wall clock.
 
-## 8. Key Design Decisions (summary)
+## 11. How To Verify Correctness
 
-| Decision | Choice | Why |
-|---|---|---|
-| Detection model | YOLOv8n (CPU-friendly) | Transparency + no GPU needed |
-| Re-ID | RGB histogram + exit gallery | No heavy dependencies, documented failure mode |
-| Event idempotency | `event_id` = DB primary key | Re-POST collides on PK → duplicate, not 2nd row |
-| Analytics window | Anchored to store's latest event | Historical replays work; /health still uses wall clock |
-| Storage | PostgreSQL (Docker) / SQLite (local/tests) | Switched by DATABASE_URL |
-| Live computation | Per-request GROUP BY, no pre-aggregation | Outputs vary with input (integrity check requirement) |
+There are three levels.
 
-Full reasoning in [CHOICES.md](CHOICES.md) and [DESIGN.md](DESIGN.md).
+### Level 1: System correctness
 
----
-
-## 9. Complete End-to-End Flow
-
-```
-1. REFERENCE DATA LOADED
-   store_layout.json  → zones, cameras, staff roster, open hours
-   pos_transactions.csv → 24 real transactions (IST→UTC)
-
-2. DETECTION PIPELINE RUNS
-   Video mode:  detect.py → YOLOv8 frames → CameraTracker → VisitorRegistry
-                → zone mapping → events (ENTRY/ZONE_ENTER/BILLING_QUEUE_JOIN/…)
-   Synthetic:   synthetic.py → POS-aligned 561 events (demo, no clips)
-
-3. EVENTS INGESTED
-   emit.py → POST /events/ingest in ≤500 chunks
-   ingestion.py → validate → dedup → write to events table
-
-4. ANALYTICS COMPUTED (per request, live)
-   sessions.py → events → VisitorSession per visitor_id
-              → _correlate_pos() → billing presence + txn time window → converted flag
-   metrics/funnel/heatmap/anomalies read sessions, return JSON
-
-5. DASHBOARD SHOWS IT LIVE
-   React polls /metrics /funnel /heatmap /anomalies every 3–5s
-   Conversion KPI, funnel chart, zone heatmap, anomaly panel update
-
-6. PRODUCTION GUARANTEES
-   Every request: JSON log (trace_id, latency_ms, status_code)
-   DB error: HTTP 503 structured body (no stack trace)
-   Re-POST: safe (idempotent by event_id)
-   Tests: ~95% coverage, 20 tests covering all edge cases
+```powershell
+curl.exe http://localhost:8000/health
+curl.exe http://localhost:8000/stores/ST1007/metrics
 ```
 
-**Verified:** 561 events over HTTP, 10/10 assertions.py pass, `/metrics` returns
-45 unique visitors, 23 converted, conversion rate 0.51 (= 23 real POS transactions).
+Expected:
+
+- status 200
+- valid JSON
+- no 5xx
+- database true
+
+### Level 2: Event correctness
+
+Check the JSONL event file:
+
+```powershell
+Get-Content data\store1_video_medium_events.jsonl -TotalCount 3
+```
+
+Every line should be valid JSON with:
+
+```text
+event_id, store_id, camera_id, visitor_id, event_type, timestamp,
+zone_id, dwell_ms, is_staff, confidence, metadata
+```
+
+### Level 3: CV accuracy
+
+There is no ground truth file locally. So verify manually:
+
+1. Watch first 40 seconds of `CAM 3 - entry.mp4`
+2. Count visible people crossing entry
+3. Compare with `ENTRY` count
+4. Watch billing clip
+5. Compare visible queue with `BILLING_QUEUE_JOIN` / queue depth
+
+The challenge evaluator may have hidden ground truth; local manual verification
+is the best available sanity check.
+
+## 12. What To Push
+
+Push:
+
+- source code: `app/`, `pipeline/`, `dashboard/`, `scripts/`, `tests/`
+- docs: `README.md`, `DESIGN.md`, `CHOICES.md`, `PROJECT_GUIDE.md`
+- config: `docker-compose.yml`, `pytest.ini`, `.env.example`, `.gitignore`
+- standard data: `data/store_layout.json`, `data/pos_transactions.csv`, `data/staff_roster.json`
+- event logs: `data/sample_events.jsonl`, `data/store1_video_medium_events.jsonl`
+- `assertions.py`
+
+Do not push:
+
+- MP4 videos
+- raw private challenge CSV exports
+- `.venv/`
+- Docker volumes/databases
+- downloaded YOLO `.pt` weights
+
+The latest email says the event log JSONL is mandatory, so keep at least one
+real-video JSONL file committed or attached in the submission.
+
+## 13. Is It Complete?
+
+Strong / complete:
+
+- API endpoints match the problem statement
+- Docker Compose works
+- synthetic end-to-end demo works
+- real-video mode now runs and emits schema events
+- dashboard exists and can show selected store
+- docs and AI decision files exist
+- tests cover production/edge cases
+
+Known limitations:
+
+- real-video accuracy depends on `store_layout.json` bbox tuning
+- staff detection in real video is heuristic, not a trained uniform classifier
+- Store 1 has no POS rows, so conversion is expected to remain 0
+- short partial clips can produce noisy funnel ratios
+
+This is acceptable for submission if documented honestly. For the best final
+score, process a longer real-video run and tune the layout boxes before choosing
+the event log file you submit.

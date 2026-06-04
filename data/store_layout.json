@@ -1,0 +1,170 @@
+[
+  {
+    "store_id": "ST1007",
+    "store_name": "Store_1",
+    "city": "Bangalore",
+    "open_hours": { "open": "11:00", "close": "22:00", "tz": "Asia/Kolkata" },
+    "cameras": [
+      {
+        "camera_id": "CAM_ZONE_01",
+        "clip_keywords": ["cam 1 - zone", "cam1-zone", "cam 1"],
+        "covers": ["ZONE_LEFT", "MAKEUP_AREA"],
+        "fps": 30, "resolution": "1920x1080"
+      },
+      {
+        "camera_id": "CAM_ZONE_02",
+        "clip_keywords": ["cam 2 - zone", "cam2-zone", "cam 2"],
+        "covers": ["ZONE_RIGHT", "SKINCARE_AREA"],
+        "fps": 30, "resolution": "1920x1080"
+      },
+      {
+        "camera_id": "CAM_ENTRY_01",
+        "clip_keywords": ["cam 3 - entry", "cam3-entry", "entry"],
+        "covers": ["ENTRANCE"],
+        "fps": 30, "resolution": "1920x1080"
+      },
+      {
+        "camera_id": "CAM_BILLING_01",
+        "clip_keywords": ["cam 5 - billing", "cam5-billing", "billing"],
+        "covers": ["CASH_COUNTER"],
+        "fps": 25, "resolution": "1920x1080"
+      }
+    ],
+    "zones": [
+      {
+        "zone_id": "ENTRANCE",
+        "camera_id": "CAM_ENTRY_01",
+        "bbox": [0, 600, 1920, 1080],
+        "is_entry_threshold": true,
+        "is_billing": false,
+        "sku_zone": null
+      },
+      {
+        "zone_id": "ZONE_LEFT",
+        "camera_id": "CAM_ZONE_01",
+        "bbox": [0, 0, 960, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "makeup"
+      },
+      {
+        "zone_id": "MAKEUP_AREA",
+        "camera_id": "CAM_ZONE_01",
+        "bbox": [960, 0, 1920, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "skin"
+      },
+      {
+        "zone_id": "ZONE_RIGHT",
+        "camera_id": "CAM_ZONE_02",
+        "bbox": [0, 0, 960, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "hair"
+      },
+      {
+        "zone_id": "SKINCARE_AREA",
+        "camera_id": "CAM_ZONE_02",
+        "bbox": [960, 0, 1920, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "personal-care"
+      },
+      {
+        "zone_id": "CASH_COUNTER",
+        "camera_id": "CAM_BILLING_01",
+        "bbox": [0, 0, 1920, 1080],
+        "is_entry_threshold": false,
+        "is_billing": true,
+        "sku_zone": null
+      }
+    ],
+    "staff_roster": [],
+    "notes": "Store 1: 4 cameras. 1920x1080 @ 30fps (CAM5 @ 25fps). CAM1/CAM2 are zone cams (left/right floor). CAM3 is entry. CAM5 is billing. No POS data for ST1007 — conversion rate will be 0."
+  },
+  {
+    "store_id": "ST1008",
+    "store_name": "Brigade_Bangalore_Store2",
+    "city": "Bangalore",
+    "open_hours": { "open": "11:00", "close": "22:00", "tz": "Asia/Kolkata" },
+    "cameras": [
+      {
+        "camera_id": "CAM_ENTRY_01",
+        "clip_keywords": ["entry 1", "entry_1", "entry1"],
+        "covers": ["ENTRANCE_MAIN"],
+        "fps": 25, "resolution": "960x1080"
+      },
+      {
+        "camera_id": "CAM_ENTRY_02",
+        "clip_keywords": ["entry 2", "entry_2", "entry2"],
+        "covers": ["ENTRANCE_SIDE"],
+        "fps": 25, "resolution": "960x1080"
+      },
+      {
+        "camera_id": "CAM_FLOOR_01",
+        "clip_keywords": ["zone", "floor"],
+        "covers": ["MAKEUP_ZONE", "SKINCARE_ZONE", "GENERAL_FLOOR"],
+        "fps": 25, "resolution": "960x1080"
+      },
+      {
+        "camera_id": "CAM_BILLING_01",
+        "clip_keywords": ["billing_area", "billing area", "billing", "cash"],
+        "covers": ["CASH_COUNTER"],
+        "fps": 25, "resolution": "960x1080"
+      }
+    ],
+    "zones": [
+      {
+        "zone_id": "ENTRANCE_MAIN",
+        "camera_id": "CAM_ENTRY_01",
+        "bbox": [0, 700, 960, 1080],
+        "is_entry_threshold": true,
+        "is_billing": false,
+        "sku_zone": null
+      },
+      {
+        "zone_id": "ENTRANCE_SIDE",
+        "camera_id": "CAM_ENTRY_02",
+        "bbox": [0, 700, 960, 1080],
+        "is_entry_threshold": true,
+        "is_billing": false,
+        "sku_zone": null
+      },
+      {
+        "zone_id": "MAKEUP_ZONE",
+        "camera_id": "CAM_FLOOR_01",
+        "bbox": [0, 0, 320, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "makeup"
+      },
+      {
+        "zone_id": "SKINCARE_ZONE",
+        "camera_id": "CAM_FLOOR_01",
+        "bbox": [320, 0, 640, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": "skin"
+      },
+      {
+        "zone_id": "GENERAL_FLOOR",
+        "camera_id": "CAM_FLOOR_01",
+        "bbox": [640, 0, 960, 1080],
+        "is_entry_threshold": false,
+        "is_billing": false,
+        "sku_zone": null
+      },
+      {
+        "zone_id": "CASH_COUNTER",
+        "camera_id": "CAM_BILLING_01",
+        "bbox": [0, 0, 960, 1080],
+        "is_entry_threshold": false,
+        "is_billing": true,
+        "sku_zone": null
+      }
+    ],
+    "staff_roster": [],
+    "notes": "Store 2 (ST1008 = Brigade Bangalore). 960x1080 @ 25fps. 4 cameras. POS in pos_transactions.csv has 24 transactions for ST1008."
+  }
+]
