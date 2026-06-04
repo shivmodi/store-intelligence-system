@@ -37,6 +37,34 @@ Large/private challenge assets such as MP4 clips and raw exports are ignored by
 git. Keep them locally under `data/Store 1`, `data/Store 2`, `data/clips`, or
 `data/raw`.
 
+## Reviewer Quick Path
+
+Run the complete demo path first:
+
+```powershell
+docker compose up --build
+python assertions.py
+```
+
+Then open:
+
+```text
+Dashboard: http://localhost:3000
+API docs:  http://localhost:8000/docs
+```
+
+The default path uses synthetic POS-aligned events so the repo runs without
+private MP4 files. Real-video mode is documented below and produces the
+submission JSONL event log.
+
+Acceptance-gate safety check:
+
+```powershell
+curl.exe http://localhost:8000/stores/STORE_BLR_002/metrics
+```
+
+Unknown stores return valid zero-metric JSON instead of 404/5xx.
+
 ## Quick Start: Synthetic Demo
 
 This is the default one-command demo. It does not require CCTV clips.

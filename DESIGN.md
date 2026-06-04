@@ -44,7 +44,7 @@ Turns frames into the canonical event schema. Two interchangeable sources emit
   zero footage and the conversion correlation is genuine, not faked.
 
 Every edge case from the brief is handled explicitly: group entry (per-person
-ENTRY), staff (roster + behavioural flag, excluded downstream), re-entry
+ENTRY), staff (optional roster + behavioural flag, excluded downstream), re-entry
 (REENTRY reuses the id), partial occlusion (low confidence kept and flagged),
 empty periods (no events; API tolerates zero), camera overlap (reconciled at the
 registry by appearance).
@@ -64,7 +64,11 @@ in tests (zero infra); Postgres in Docker (and the basis for the graceful-503
 story). Selected purely by `DATABASE_URL`.
 
 ### Reference data (`data/`)
-`store_layout.json` (zones, cameras, **real** staff roster) and
+Staff data is optional: when the POS export contains salesperson fields,
+`scripts/prepare_pos.py` writes `staff_roster.json`; otherwise video mode uses
+behavioural staff heuristics and the API still excludes any event with
+`is_staff=true`.
+`store_layout.json` (zones, cameras, open hours, optional staff metadata) and
 `pos_transactions.csv` (derived from the store's **real** POS export via
 `scripts/prepare_pos.py`, IST→UTC). These ground the system in real data so
 outputs vary with input.

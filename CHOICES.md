@@ -36,10 +36,11 @@ honestly weak — two shoppers in similar clothing exiting and re-entering withi
 the 10-minute window can be confused — but it is transparent, runs anywhere, and
 I can reason about exactly when it breaks (which the follow-up questions probe).
 For **staff exclusion** I avoided a uniform classifier I couldn't validate
-offline and instead used the **POS salesperson roster** (5 real names extracted
-from the store's own export) as ground-truth identities, plus a behavioural
-heuristic in the video path (a person who visits ≥4 zones and dwells >10 min
-looks like staff, not a shopper). This is a pragmatic, data-grounded call that a
+offline. When the POS export contains salesperson fields, the prep script writes
+those identities to `staff_roster.json`; when the resource format does not
+include salesperson names, the real-video path falls back to a behavioural
+heuristic (a person who visits many zones and dwells unusually long looks like
+staff, not a shopper). This is a pragmatic, data-grounded call that a
 uniform-colour or VLM classifier would later improve.
 
 **Why it serves the North Star.** Conversion rate is only meaningful if staff
